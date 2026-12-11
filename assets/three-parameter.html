@@ -1,0 +1,613 @@
+<div id="tuning-three">
+  <style>
+    #tuning-three { display:grid; gap:.8rem; min-width:0; color:var(--foreground); }
+    #tuning-three h1, #tuning-three h2, #tuning-three p { margin:0; }
+    #tuning-three .tuning-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.55rem 1rem; min-width:0; }
+    #tuning-three .tuning-filters { display:flex; flex-wrap:wrap; align-items:end; gap:.55rem 1rem; }
+    #tuning-three .tuning-range { display:grid; grid-template-columns:minmax(0,1fr) minmax(6rem,9ch); align-items:center; gap:1rem; }
+    #tuning-three .tuning-scale { display:inline-block; inline-size:5rem; block-size:.55em; background:linear-gradient(90deg,var(--tuning-low),var(--tuning-high)); }
+    #tuning-three { --tuning-low:color-mix(in srgb,var(--viz-series-1, var(--primary)) 25%,var(--background)); --tuning-high:color-mix(in srgb,var(--viz-series-1, var(--primary)) 78%,var(--foreground)); }
+    #tuning-three .tuning-chart { display:block; position:relative; width:100%; padding:0; border:0; background:none; color:inherit; touch-action:none; }
+    #tuning-three canvas { display:block; width:100%; height:clamp(290px,55vw,440px); }
+    #tuning-three .tuning-gl { position:absolute; inset:0; pointer-events:none; }
+    #tuning-three .tuning-overlay { position:relative; }
+    #tuning-three .tuning-chart[data-volume] { cursor:grab; }
+    #tuning-three .tuning-chart[data-dragging] { cursor:grabbing; }
+    #tuning-three .tuning-centers { display:grid; gap:.35rem; }
+    #tuning-three .tuning-center { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .75rem; overflow-wrap:anywhere; }
+    #tuning-three .tuning-selection { display:grid; gap:.35rem; min-width:0; overflow-wrap:anywhere; }
+    #tuning-three [hidden] { display:none; }
+  </style>
+  <header class="tuning-row">
+    <div>
+      <h1>Three-parameter tuning</h1>
+      <p id="three-source" class="text-small text-muted"></p>
+    </div>
+    <div class="tuning-filters">
+      <label class="form-label">Keep by score
+        <select id="three-direction" class="form-select">
+          <option value="high">Highest first</option><option value="low">Lowest first</option>
+        </select>
+      </label>
+      <label class="form-label">View
+        <select id="three-mode" class="form-select"><option value="-1">3D point cloud</option></select>
+      </label>
+      <label id="three-level-label" class="form-label" hidden>Slice value
+        <select id="three-level" class="form-select"></select>
+      </label>
+    </div>
+  </header>
+  <div class="tuning-row">
+    <label for="three-retention">Keep measured configurations</label>
+    <output id="three-keep-readout" for="three-retention three-exact" class="text-small text-muted tabular-nums"></output>
+  </div>
+  <div class="tuning-range">
+    <input id="three-retention" class="form-range" type="range" min="0" max="1000" step="1">
+    <input id="three-exact" class="form-control tabular-nums" type="number" min="1" step="1" aria-label="Exact number of configurations to keep">
+  </div>
+  <div class="tuning-row text-small text-muted tabular-nums">
+    <span><span id="three-metric"></span> <span id="three-low"></span> <i class="tuning-scale" aria-hidden="true"></i> <span id="three-high"></span></span>
+    <span id="three-count" aria-live="polite"></span>
+  </div>
+  <button id="three-chart" type="button" class="tuning-chart" data-volume aria-label="Point cloud. Use arrow keys to rotate and Enter to inspect points.">
+    <canvas id="three-gl" class="tuning-gl" aria-hidden="true"></canvas>
+    <canvas id="three-canvas" class="tuning-overlay" aria-hidden="true"></canvas>
+  </button>
+  <div class="tuning-row">
+    <p id="three-help" class="text-small text-muted"></p>
+    <div id="three-camera" class="viz-row" role="group" aria-label="Rotate point cloud">
+      <button id="three-left" type="button" class="btn" aria-label="Rotate left">←</button>
+      <button id="three-right" type="button" class="btn" aria-label="Rotate right">→</button>
+      <button id="three-up" type="button" class="btn" aria-label="Rotate up">↑</button>
+      <button id="three-down" type="button" class="btn" aria-label="Rotate down">↓</button>
+    </div>
+  </div>
+  <section id="three-regions" class="tuning-centers" aria-labelledby="three-region-heading" hidden>
+    <div class="tuning-row"><h2 id="three-region-heading">Region centers</h2><span id="three-region-status" class="text-small text-muted" aria-live="polite"></span></div>
+    <div id="three-region-list" class="tuning-centers"></div>
+  </section>
+  <div class="card tuning-selection" aria-live="polite">
+    <p id="three-selection"></p>
+    <p id="three-detail" class="text-small text-muted tabular-nums"></p>
+  </div>
+  <script>
+  (() => {
+    const input = /*TUNING_DATA*/null;
+    const root = document.getElementById('tuning-three');
+    const field = name => root.querySelector('#three-' + name);
+    if (!input) return;
+    const {axes,points,metric,objective,sample} = input;
+    const total = points.length;
+    const dimensions = axes.map(axis => axis.values.length);
+    const strides = [1,dimensions[0],dimensions[0]*dimensions[1]];
+    const canCluster = total === dimensions.reduce((a,b) => a*b,1) &&
+      axes.every(axis => axis.scale !== 'categorical');
+    const chart = field('chart'), canvas = field('canvas'), glCanvas = field('gl');
+    const ctx = canvas.getContext('2d');
+    const countFormat = new Intl.NumberFormat('en-US');
+    const numberFormat = new Intl.NumberFormat('en-US', {maximumSignificantDigits:7});
+    const format = number => numberFormat.format(number);
+    const order = Uint32Array.from(points.keys());
+    order.sort((a,b) => points[b][3] - points[a][3] || a - b);
+    const rank = new Uint32Array(total);
+    for (let i=0; i<total; i++) rank[order[i]]=i;
+    const min = points[order[total-1]][3], max = points[order[0]][3];
+    function normalized(value, low, high) {
+      const span=high-low;
+      if (span===0) return 1;
+      return Number.isFinite(span) ? (value-low)/span : (value/2-low/2)/(high/2-low/2);
+    }
+    const numericAxes = axes.map(({values,scale}) => {
+      const entries = values.map((value,i) => scale === 'log' ? Math.log(value) : scale === 'linear' ? value : i);
+      const low=entries[0], high=entries.at(-1);
+      return Float64Array.from(entries, value => low===high ? 0 : normalized(value,low,high)*2-1);
+    });
+    const byLevel = axes.map(({values},axis) => {
+      const result = values.map(() => []);
+      points.forEach((point,id) => result[point[axis]].push(id));
+      return result;
+    });
+    const corners = [-1,1].flatMap(x => [-1,1].flatMap(y => [-1,1].map(z => [x,y,z])));
+    const directions = {left:[-.22,0],right:[.22,0],up:[0,.18],down:[0,-.18]};
+    const fraction = id => normalized(points[id][3],min,max);
+    const coordinates = id => numericAxes.map((axis,i) => axis[points[id][i]]);
+    const readableCoordinate = id => axes.map((axis,i) => axis.name + ' ' + axis.values[points[id][i]]).join(' · ');
+    const gridId = point => point[0] + point[1]*strides[1] + point[2]*strides[2];
+    const pointForGrid = canCluster ? new Int32Array(total).fill(-1) : null;
+    if (pointForGrid) points.forEach((point,id) => {pointForGrid[gridId(point)]=id;});
+
+    let direction = objective === 'min' ? 'low' : 'high';
+    let retained = total, start = 0, end = total, fixed = -1, level = 0;
+    let selected = -1, visibleCount = total, slicePoints = null, regionCenters = [], markerPositions = [];
+    let azimuth = -.68, elevation = .47, drag = null, skipClick = false;
+    let width = 0, height = 0, dpr = 1, view = null, slice = null;
+    let renderer = null, drawFrame = 0, regionFrame = 0, cloudDirty = true, colors = null;
+    let cpuImage, cpuSurface, cpuContext, cpuPixels;
+
+    function readColors() {
+      const probe = document.createElement('i');
+      probe.hidden = true;
+      root.append(probe);
+      function get(variable) {
+        probe.style.color = 'var(' + variable + ')';
+        return getComputedStyle(probe).color;
+      }
+      const sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = sampleCanvas.height = 1;
+      const sampleCtx = sampleCanvas.getContext('2d',{willReadFrequently:true});
+      function asRgb(color) {
+        sampleCtx.fillStyle = color;
+        sampleCtx.fillRect(0,0,1,1);
+        return Array.from(sampleCtx.getImageData(0,0,1,1).data).slice(0,3);
+      }
+      const low = asRgb(get('--tuning-low')), high = asRgb(get('--tuning-high'));
+      const fg = get('--foreground'), bg = get('--background'), muted = get('--muted-foreground');
+      const palette = Array.from({length:256},(_,i) => low.map((c,j) => Math.round(c + (high[j]-c)*i/255)));
+      probe.remove();
+      return {low,high,fg,bg,muted,font:getComputedStyle(root).fontFamily,
+        packed:Uint32Array.from(palette,([r,g,b]) => 0xff000000 | b<<16 | g<<8 | r),
+        fill:palette.map(rgb => 'rgb(' + rgb.join(' ') + ')')};
+    }
+
+    function createRenderer() {
+      const gl = glCanvas.getContext('webgl',{alpha:true,antialias:false,depth:false,preserveDrawingBuffer:true});
+      if (!gl) return null;
+      const program = gl.createProgram();
+      const vertex = 'attribute vec4 point; uniform vec4 view; uniform vec2 scale; uniform float size;' +
+        'uniform vec3 lightColor; uniform vec3 darkColor; varying vec3 color;' +
+        'void main(){float x=point.x*view.y+point.y*view.x; float forward=point.x*view.x-point.y*view.y;' +
+        'gl_Position=vec4(x*scale.x,(point.z*view.w-forward*view.z)*scale.y,0.0,1.0);' +
+        'gl_PointSize=size; color=mix(lightColor,darkColor,point.w);}';
+      const fragment = 'precision mediump float; varying vec3 color; void main(){gl_FragColor=vec4(color,1.0);}';
+      for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader,source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) return null;
+        gl.attachShader(program,shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program,gl.LINK_STATUS)) return null;
+      gl.useProgram(program);
+      const attribute = gl.getAttribLocation(program,'point');
+      const uniforms = Object.fromEntries(['view','scale','size','lightColor','darkColor'].map(name => [name,gl.getUniformLocation(program,name)]));
+      const packed = new Float32Array(total*4);
+      for (let i=0; i<total; i++) {
+        const id = order[total-1-i], point = points[id], offset = 4*i;
+        for (let axis=0; axis<3; axis++) packed[offset+axis]=numericAxes[axis][point[axis]];
+        packed[offset+3]=fraction(id);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,packed,gl.STATIC_DRAW);
+      if (gl.getError() !== gl.NO_ERROR) return null;
+      gl.enableVertexAttribArray(attribute);
+      gl.vertexAttribPointer(attribute,4,gl.FLOAT,false,0,0);
+      return {gl,uniforms};
+    }
+
+    function project(x,y,z) {
+      return [width/2+(x*view.ca+y*view.sa)*view.scale,
+        height/2-(z*view.ce-(x*view.sa-y*view.ca)*view.se)*view.scale];
+    }
+
+    function paintVolume() {
+      view = {scale:Math.min((width-36)/3.54,(height-30)/3.45),
+        sa:Math.sin(azimuth),ca:Math.cos(azimuth),se:Math.sin(elevation),ce:Math.cos(elevation)};
+      if (renderer) {
+        if (cloudDirty) {
+          const {gl,uniforms} = renderer;
+          gl.viewport(0,0,glCanvas.width,glCanvas.height);
+          gl.clearColor(0,0,0,0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform4f(uniforms.view,view.sa,view.ca,view.se,view.ce);
+          gl.uniform2f(uniforms.scale,view.scale*2/width,view.scale*2/height);
+          gl.uniform1f(uniforms.size,Math.max(1,Math.min(6,3.6*(1000/visibleCount)**.23))*dpr);
+          gl.uniform3fv(uniforms.lightColor,colors.low.map(c=>c/255));
+          gl.uniform3fv(uniforms.darkColor,colors.high.map(c=>c/255));
+          gl.drawArrays(gl.POINTS,total-end,visibleCount);
+        }
+      } else paintCpuVolume();
+      const base = [-1,1,-1];
+      const tips = [[1,1,-1],[-1,-1,-1],[-1,1,1]];
+      const line = (a,b) => {ctx.moveTo(...project(...a));ctx.lineTo(...project(...b));};
+      ctx.save();
+      ctx.strokeStyle=colors.muted;
+      ctx.globalAlpha=.17;
+      ctx.beginPath();
+      for (const corner of corners) {
+        for (let i=0; i<3; i++) {
+          if (corner[i]>0) continue;
+          const other = corner.slice();
+          other[i]=1;
+          line(corner,other);
+        }
+      }
+      ctx.stroke();
+      ctx.globalAlpha=.32;
+      ctx.beginPath();
+      tips.forEach(tip=>line(base,tip));
+      ctx.stroke();
+      ctx.restore();
+      const [bx,by] = project(...base);
+      tips.forEach((tip,axis) => {
+        const [tx,ty] = project(...tip);
+        const x=(bx+tx)/2, y=(by+ty)/2, dx=x-width/2, dy=y-height/2;
+        const distance=Math.hypot(dx,dy)||1;
+        label(axes[axis].name,x+dx/distance*20,y+dy/distance*17);
+      });
+    }
+
+    function paintCpuVolume() {
+      const w=Math.round(width), h=Math.round(height);
+      if (!cpuImage || cpuImage.width!==w || cpuImage.height!==h) {
+        cpuImage=ctx.createImageData(w,h);
+        cpuPixels=new Uint32Array(cpuImage.data.buffer);
+        cpuSurface=document.createElement('canvas');
+        cpuSurface.width=w; cpuSurface.height=h;
+        cpuContext=cpuSurface.getContext('2d');
+      }
+      if (cloudDirty) {
+        cpuPixels.fill(0);
+        const radius=visibleCount>10000 ? 0 : visibleCount>1000 ? 1 : 2;
+        const {sa,ca,se,ce,scale}=view;
+        for (let i=end-1; i>=start; i--) {
+          const id=order[i], point=points[id];
+          const x=numericAxes[0][point[0]], y=numericAxes[1][point[1]], z=numericAxes[2][point[2]];
+          const px=Math.round(width/2+(x*ca+y*sa)*scale), py=Math.round(height/2-(z*ce-(x*sa-y*ca)*se)*scale);
+          const color=colors.packed[Math.round(fraction(id)*255)];
+          for (let dy=-radius; dy<=radius; dy++) {
+            for (let dx=-radius; dx<=radius; dx++) cpuPixels[(py+dy)*w+px+dx]=color;
+          }
+        }
+        cpuContext.putImageData(cpuImage,0,0);
+      }
+      ctx.drawImage(cpuSurface,0,0);
+    }
+
+    function label(text,x,y) {
+      ctx.font='500 12px '+colors.font;
+      const maxWidth=Math.max(1,Math.min(150,width/2-12));
+      const half=Math.min(maxWidth,ctx.measureText(text).width)/2+4;
+      const lx=Math.max(half,Math.min(width-half,x));
+      const ly=Math.max(9,Math.min(height-9,y));
+      ctx.textAlign='center';
+      ctx.textBaseline='middle';
+      ctx.strokeStyle=colors.bg;
+      ctx.lineWidth=3;
+      ctx.lineJoin='round';
+      ctx.strokeText(text,lx,ly,maxWidth);
+      ctx.fillStyle=colors.fg;
+      ctx.fillText(text,lx,ly,maxWidth);
+    }
+
+    function screen(id) {
+      const [x,y,z]=coordinates(id);
+      if (fixed<0) return project(x,y,z);
+      const coords=[x,y,z];
+      return [slice.left+(coords[slice.axes[0]]+1)*slice.length/2,
+        slice.top+(1-coords[slice.axes[1]])*slice.length/2];
+    }
+
+    function paintSlice() {
+      const length=Math.min(width-90,height-66);
+      const axesShown=[0,1,2].filter(axis=>axis!==fixed);
+      slice={axes:axesShown,length,left:(width-length)/2+6,top:13};
+      ctx.strokeStyle=colors.muted;
+      ctx.globalAlpha=.35;
+      ctx.lineWidth=1;
+      ctx.strokeRect(slice.left,slice.top,length,length);
+      ctx.globalAlpha=1;
+      const radius=Math.max(1.2,Math.min(5.5,length/Math.sqrt(Math.max(1,visibleCount))*.46));
+      for (const id of slicePoints) {
+        const [x,y]=screen(id);
+        ctx.fillStyle=colors.fill[Math.round(fraction(id)*255)];
+        ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
+      }
+      const [a,b]=axesShown;
+      label(axes[a].name,slice.left+length/2,slice.top+length+34);
+      ctx.save();
+      ctx.translate(slice.left-28,slice.top+length/2);
+      ctx.rotate(-Math.PI/2);
+      ctx.font='500 12px '+colors.font;
+      ctx.fillStyle=colors.fg; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(axes[b].name,0,0,Math.min(length,150));
+      ctx.restore();
+      if (!visibleCount) label('No retained points in this slice',width/2,height/2);
+    }
+
+    function draw() {
+      drawFrame=0;
+      const bounds=canvas.getBoundingClientRect();
+      const density=Math.min(devicePixelRatio || 1,2);
+      if (!bounds.width || !bounds.height) return;
+      cloudDirty ||= bounds.width!==width || bounds.height!==height || density!==dpr;
+      width=bounds.width; height=bounds.height; dpr=density;
+      const pxWidth=Math.round(width*dpr), pxHeight=Math.round(height*dpr);
+      for (const target of [canvas,glCanvas]) {
+        if (target.width!==pxWidth) target.width=pxWidth;
+        if (target.height!==pxHeight) target.height=pxHeight;
+      }
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.clearRect(0,0,width,height);
+      colors ||= readColors();
+      glCanvas.hidden=fixed>=0 || !renderer;
+      if (fixed<0) paintVolume();
+      else paintSlice();
+      if (selected>=0) {
+        const [x,y]=screen(selected);
+        ctx.beginPath();
+        ctx.arc(x,y,6,0,Math.PI*2);
+        ctx.strokeStyle=colors.bg; ctx.lineWidth=4; ctx.stroke();
+        ctx.strokeStyle=colors.fg; ctx.lineWidth=1.5; ctx.stroke();
+      }
+      const offsets=[[15,-15],[-15,-15],[15,15],[-15,15],[0,-23],[0,23]];
+      markerPositions=[];
+      regionCenters.forEach(({id},index) => {
+        const [x,y]=screen(id);
+        const options=offsets.map(([dx,dy]) => [Math.max(9,Math.min(width-9,x+dx)),Math.max(9,Math.min(height-9,y+dy))]);
+        const [lx,ly]=options.find(([px,py]) => markerPositions.every(mark => Math.hypot(mark.x-px,mark.y-py)>19)) ?? options[0];
+        markerPositions.push({x:lx,y:ly,id});
+        ctx.strokeStyle=colors.fg; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(lx,ly); ctx.stroke();
+        ctx.beginPath(); ctx.arc(lx,ly,7.5,0,Math.PI*2); ctx.fillStyle=colors.bg; ctx.fill(); ctx.stroke();
+        label(String(index+1),lx,ly);
+      });
+      cloudDirty=false;
+    }
+
+    function requestDraw(dirty=false) {
+      cloudDirty ||= dirty;
+      if (!drawFrame) drawFrame=requestAnimationFrame(draw);
+    }
+
+    function included(id) {
+      return rank[id]>=start && rank[id]<end && (fixed<0 || points[id][fixed]===level);
+    }
+
+    function choose(id) {
+      selected=id;
+      field('selection').textContent=id<0 ? 'No configuration selected' : readableCoordinate(id);
+      field('detail').textContent=id<0 ? 'Select a visible point to see its measured result.' :
+        metric + (points[id][4]>1 ? ' mean ' : ' ') + format(points[id][3]) +
+        ' · rank ' + countFormat.format(objective==='min' ? total-rank[id] : rank[id]+1) +
+        ' of ' + countFormat.format(total) + ' by objective · ' + countFormat.format(points[id][4]) + (points[id][4]===1 ? ' run' : ' runs');
+      requestDraw();
+    }
+
+    function calculateCenters() {
+      regionFrame=0;
+      if (!visibleCount || retained===total) {
+        showCenters(visibleCount ? [{id:fullGridCenter(),count:visibleCount}] : [],visibleCount ? 1 : 0);
+        return;
+      }
+      const queue=new Int32Array(visibleCount);
+      const active=new Uint8Array(total);
+      const ids=slicePoints ?? order.subarray(start,end);
+      for (const id of ids) active[gridId(points[id])]=1;
+      let groups=0;
+      const centers=[];
+      for (const point of ids) {
+        const seed=gridId(points[point]);
+        if (!active[seed]) continue;
+        active[seed]=0;
+        let tail=1, sx=0, sy=0, sz=0;
+        queue[0]=seed;
+        const enqueue=id => {
+          if (!active[id]) return;
+          active[id]=0; queue[tail++]=id;
+        };
+        for (let j=0; j<tail; j++) {
+          const id=queue[j];
+          const x=id % dimensions[0], y=Math.floor(id/strides[1]) % dimensions[1], z=Math.floor(id/strides[2]);
+          sx+=numericAxes[0][x]; sy+=numericAxes[1][y]; sz+=numericAxes[2][z];
+          if (x>0) enqueue(id-1);
+          if (x+1<dimensions[0]) enqueue(id+1);
+          if (y>0) enqueue(id-strides[1]);
+          if (y+1<dimensions[1]) enqueue(id+strides[1]);
+          if (z>0) enqueue(id-strides[2]);
+          if (z+1<dimensions[2]) enqueue(id+strides[2]);
+        }
+        groups++;
+        if (centers.length===5 && tail<centers[4].count) continue;
+        let closest=-1, nearest=Infinity;
+        for (let j=0; j<tail; j++) {
+          const id=pointForGrid[queue[j]], point=points[id];
+          const dx=numericAxes[0][point[0]]-sx/tail;
+          const dy=numericAxes[1][point[1]]-sy/tail;
+          const dz=numericAxes[2][point[2]]-sz/tail;
+          const distance=dx*dx+dy*dy+dz*dz;
+          if (distance<nearest || (distance===nearest && preferred(id,closest))) {
+            nearest=distance; closest=id;
+          }
+        }
+        centers.push({id:closest,count:tail});
+        centers.sort((a,b) => b.count-a.count || (preferred(a.id,b.id) ? -1 : 1));
+        if (centers.length>5) centers.pop();
+      }
+      showCenters(centers,groups);
+    }
+
+    function fullGridCenter() {
+      // Every combination is measured here. Find the levels nearest to the
+      // mean of each axis first, then use score order to break distance ties.
+      const choices=numericAxes.map((axis,index) => {
+        if (index===fixed) return [level];
+        const mean=axis.reduce((sum,value)=>sum+value,0)/axis.length;
+        let distance=Infinity;
+        let indexes=[];
+        axis.forEach((value,i) => {
+          const gap=Math.abs(value-mean);
+          if (gap<distance) {distance=gap; indexes=[i];}
+          else if (gap===distance) indexes.push(i);
+        });
+        return indexes;
+      });
+      let nearest=-1;
+      for (const z of choices[2]) for (const y of choices[1]) for (const x of choices[0]) {
+        const id=pointForGrid[x+y*strides[1]+z*strides[2]];
+        if (preferred(id,nearest)) nearest=id;
+      }
+      return nearest;
+    }
+
+    function showCenters(centers,groups) {
+      regionCenters=centers;
+      const status=countFormat.format(groups) + (groups===1 ? ' connected region' : ' connected regions');
+      field('region-status').textContent=status + (groups>5 ? ' · largest 5 shown' : '');
+      const entries=centers.map(({id,count},index) => {
+        const line=document.createElement('div');
+        line.className='tuning-center';
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='btn';
+        button.textContent='Center ' + (index+1) + ' · ' + countFormat.format(count) + ' points';
+        button.addEventListener('click',()=>choose(id));
+        const coords=document.createElement('span');
+        coords.className='text-small text-muted tabular-nums';
+        coords.textContent=readableCoordinate(id) + ' · ' + metric + ' ' + format(points[id][3]);
+        line.append(button,coords);
+        return line;
+      });
+      field('region-list').replaceChildren(...entries);
+      requestDraw();
+    }
+
+    function preferred(a,b) {
+      return b<0 || (direction==='high' ? rank[a]<rank[b] : rank[a]>rank[b]);
+    }
+
+    function updateFilter(syncExact=true) {
+      start=direction==='high' ? 0 : total-retained;
+      end=direction==='high' ? retained : total;
+      slicePoints=fixed<0 ? null : byLevel[fixed][level].filter(included);
+      visibleCount=slicePoints?.length ?? retained;
+      const keep=countFormat.format(retained) + ' of ' + countFormat.format(total);
+      field('count').textContent='Showing ' + countFormat.format(visibleCount) + ' configurations';
+      field('keep-readout').textContent=keep;
+      field('retention').setAttribute('aria-valuetext',keep);
+      field('retention').value=String(total===1 ? 0 : Math.round(Math.log(retained)/Math.log(total)*1000));
+      if (syncExact) field('exact').value=String(retained);
+      if (selected>=0&&!included(selected)) selected=-1;
+      choose(selected);
+      if (canCluster) {
+        regionCenters=[]; markerPositions=[];
+        field('region-list').replaceChildren();
+        field('region-status').textContent='Calculating region centers…';
+        if (regionFrame) cancelAnimationFrame(regionFrame);
+        regionFrame=requestAnimationFrame(() => {regionFrame=requestAnimationFrame(calculateCenters);});
+      }
+      canvas.dataset.count=String(visibleCount);
+      requestDraw(true);
+    }
+
+    function changeView() {
+      fixed=Number(field('mode').value);
+      level=0;
+      field('level-label').hidden=fixed<0;
+      if (fixed>=0) field('level').replaceChildren(...axes[fixed].values.map((value,i) => new Option(String(value),String(i))));
+      field('camera').hidden=fixed>=0;
+      chart.toggleAttribute('data-volume',fixed<0);
+      chart.setAttribute('aria-label',fixed<0 ? 'Point cloud. Arrow keys rotate and Enter inspects points.' :
+        'Parameter slice. Enter inspects points.');
+      field('help').textContent=fixed<0 ? 'Drag to rotate. Select a point to inspect its measurements.' :
+        'Select a measured point to inspect it. The score filter is global.';
+      updateFilter();
+    }
+
+    function rotate(dx,dy) {
+      azimuth+=dx;
+      elevation=Math.max(-1.2,Math.min(1.3,elevation+dy));
+      requestDraw(true);
+    }
+
+    function nextPoint() {
+      if (!visibleCount) return -1;
+      if (fixed>=0) return slicePoints[(slicePoints.indexOf(selected)+1)%slicePoints.length];
+      if (direction==='high') return order[selected<0 || rank[selected]+1===end ? start : rank[selected]+1];
+      return order[selected<0 || rank[selected]-1<start ? end-1 : rank[selected]-1];
+    }
+
+    function pick(event) {
+      const bounds=canvas.getBoundingClientRect();
+      const x=event.clientX-bounds.left, y=event.clientY-bounds.top;
+      const center=markerPositions.find(target=>Math.hypot(x-target.x,y-target.y)<=8);
+      if (center) return center.id;
+      let nearest=-1, distance=100;
+      function check(id,px,py) {
+        const d=(px-x)**2+(py-y)**2;
+        if (d<distance || (d===distance && preferred(id,nearest))) {nearest=id; distance=d;}
+      }
+      if (fixed<0) {
+        if (!view) return -1;
+        const {sa,ca,se,ce,scale}=view;
+        for (let i=start; i<end; i++) {
+          const id=order[i], point=points[id];
+          const px=numericAxes[0][point[0]], py=numericAxes[1][point[1]], pz=numericAxes[2][point[2]];
+          const horizontal=width/2+(px*ca+py*sa)*scale;
+          if (Math.abs(horizontal-x)>10) continue;
+          check(id,horizontal,height/2-(pz*ce-(px*sa-py*ca)*se)*scale);
+        }
+      } else if (slice) {
+        for (const id of slicePoints) check(id,...screen(id));
+      }
+      return nearest;
+    }
+
+    field('source').textContent=countFormat.format(total) + (sample ? ' simulated configurations' : ' measured configurations');
+    field('metric').textContent=metric + (objective==='min' ? ' (lower is better)' : ' (higher is better)');
+    field('low').textContent=format(min); field('high').textContent=format(max);
+    field('direction').value=direction;
+    field('exact').max=String(total);
+    field('regions').hidden=!canCluster;
+    axes.forEach(({name},i) => field('mode').add(new Option('Slice by '+name,String(i))));
+    field('mode').addEventListener('change',changeView);
+    field('level').addEventListener('change',event => {level=Number(event.target.value);updateFilter();});
+    field('direction').addEventListener('change',event => {direction=event.target.value;updateFilter();});
+    field('retention').addEventListener('input',event => {retained=Math.round(total**(event.target.valueAsNumber/1000));updateFilter();});
+    field('exact').addEventListener('input',event => {
+      const value=event.target.valueAsNumber;
+      if (Number.isInteger(value)&&value>=1&&value<=total) {retained=value;updateFilter(false);}
+    });
+    field('exact').addEventListener('change',event => {
+      const value=event.target.valueAsNumber;
+      if (Number.isFinite(value)) retained=Math.max(1,Math.min(total,Math.round(value)));
+      updateFilter();
+    });
+    for (const [key,move] of Object.entries(directions)) field(key).addEventListener('click',()=>rotate(...move));
+    chart.addEventListener('keydown',event => {
+      const move=event.key.startsWith('Arrow') && directions[event.key.slice(5).toLowerCase()];
+      if (fixed>=0||!move) return;
+      event.preventDefault(); rotate(...move);
+    });
+    chart.addEventListener('pointerdown',event => {
+      skipClick=false;
+      if (fixed<0 && event.isPrimary && event.button===0) drag={id:event.pointerId,x:event.clientX,y:event.clientY,azimuth,elevation};
+    });
+    chart.addEventListener('pointermove',event => {
+      if (!drag||drag.id!==event.pointerId) return;
+      const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
+      if (!skipClick && Math.hypot(dx,dy)<4) return;
+      if (!skipClick) {chart.setPointerCapture(event.pointerId);chart.dataset.dragging='';skipClick=true;}
+      azimuth=drag.azimuth+dx*.01;
+      elevation=Math.max(-1.2,Math.min(1.3,drag.elevation+dy*.009));
+      requestDraw(true);
+    });
+    for (const type of ['pointerup','pointercancel','pointerleave','lostpointercapture']) {
+      chart.addEventListener(type,event => {
+        if (!drag || drag.id!==event.pointerId || (type==='pointerleave' && chart.hasPointerCapture(event.pointerId))) return;
+        drag=null; delete chart.dataset.dragging;
+      });
+    }
+    chart.addEventListener('click',event => {
+      if (event.detail>0 && skipClick) return;
+      const id=event.detail===0 ? nextPoint() : pick(event);
+      if (id>=0) choose(id);
+    });
+    try {renderer=createRenderer();} catch {renderer=null;}
+    glCanvas.addEventListener('webglcontextlost',event => {event.preventDefault(); renderer=null;requestDraw(true);});
+    new ResizeObserver(()=>requestDraw(true)).observe(canvas);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change',() => {colors=null;requestDraw(true);});
+    changeView();
+  })();
+  </script>
+</div>
