@@ -1,0 +1,51 @@
+:root {
+  color-scheme: light dark;
+  --font-size-base: 15px;
+  --background: light-dark(#ffffff,#181a1e);
+  --foreground: light-dark(#171b23,#f0f2f5);
+  --muted-foreground: light-dark(#596475,#aeb8c6);
+  --muted: light-dark(#f1f3f6,#242932);
+  --card: var(--muted);
+  --border: light-dark(#cbd3df,#444f60);
+  --input: var(--border);
+  --ring: light-dark(#075cba,#8ac8ff);
+  --viz-series-1: light-dark(#0967c4,#77b9fa);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  background: var(--background);
+  color: var(--foreground);
+  font: 15px/1.45 system-ui, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1140px; margin: 0 auto; padding: clamp(12px,3vw,32px); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 1.5rem; font-weight: 600; }
+h2 { font-size: 1.08rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; }
+button, input, select { font: inherit; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.btn, .form-control, .form-select {
+  min-width: 0;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  padding: .35em .7em;
+}
+.btn { cursor: pointer; }
+.btn:hover { background: var(--muted); }
+.btn-ghost { background: transparent; }
+.btn-primary { color: var(--primary-foreground); background: var(--primary); }
+.btn[aria-pressed="true"] { border-color: var(--ring); }
+.btn:disabled { opacity: .5; cursor: default; }
+.form-label { display: grid; gap: .25em; min-width: 0; font-size: .9rem; }
+.form-control, .form-select, .form-range { width: 100%; }
+.form-range { accent-color: var(--viz-series-1); margin-inline: 0; }
+.card { background: var(--card); padding: .75rem; border-radius: .65rem; overflow-wrap: anywhere; }
+.text-small { font-size: .82rem; }
+.text-muted { color: var(--muted-foreground); }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.viz-row, .viz-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

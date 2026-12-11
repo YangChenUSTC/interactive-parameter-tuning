@@ -1,0 +1,790 @@
+<div id="four-parameter-slices">
+  <style>
+    #four-parameter-slices { --unit:var(--font-size-base,14px); --score:var(--viz-series-1); --low:color-mix(in srgb,var(--score) 20%,var(--background)); --high:color-mix(in srgb,var(--score) 82%,var(--foreground)); display:grid; gap:var(--unit); container-type:inline-size; }
+    #four-parameter-slices .four-row { display:flex; flex-wrap:wrap; align-items:center; gap:calc(var(--unit)*.5) var(--unit); justify-content:space-between; }
+    #four-parameter-slices .four-controls { display:flex; flex-wrap:wrap; align-items:end; gap:var(--unit); }
+    #four-parameter-slices .four-retention { display:grid; gap:calc(var(--unit)*.3); }
+    #four-parameter-slices .four-range { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--unit); }
+    #four-parameter-slices .four-exact { inline-size:9ch; }
+    #four-parameter-slices .four-panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--unit); }
+    #four-parameter-slices .four-panels:empty { display:none; }
+    #four-parameter-slices .four-panel { display:grid; align-content:start; min-width:0; gap:calc(var(--unit)*.5); }
+    #four-parameter-slices .four-chart { background:none; border:0; padding:0; touch-action:none; appearance:none; display:block; width:100%; min-width:0; }
+    #four-parameter-slices canvas { display:block; width:100%; height:clamp(215px,37cqw,335px); cursor:grab; }
+    #four-parameter-slices canvas[data-dragging] { cursor:grabbing; }
+    #four-parameter-slices .four-scale { display:inline-block; inline-size:4rem; block-size:.55em; background:linear-gradient(90deg,var(--low),var(--high)); }
+    #four-parameter-slices .four-overview { display:grid; gap:calc(var(--unit)*.35); }
+    #four-parameter-slices .four-strip, #four-parameter-slices .four-handles, #four-parameter-slices .four-ticks { margin-inline:9px; }
+    #four-parameter-slices .four-strip { display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); align-items:stretch; border-block-end:1px solid var(--border); }
+    #four-parameter-slices .four-bar { display:flex; position:relative; align-items:flex-end; justify-content:center; min-width:0; block-size:4rem; box-sizing:border-box; padding:1rem 1px 0; border:0; background:none; color:var(--foreground); }
+    #four-parameter-slices .four-bar:focus-visible { z-index:1; }
+    #four-parameter-slices .four-bar-fill { width:75%; height:var(--bar-height,0%); align-self:end; background:var(--score); opacity:.38; border-radius:2px 2px 0 0; pointer-events:none; }
+    #four-parameter-slices .four-bar[data-picked] .four-bar-fill { opacity:.85; }
+    #four-parameter-slices .four-bar:hover .four-bar-fill { opacity:1; }
+    #four-parameter-slices .four-ticks { display:flex; justify-content:space-between; }
+    #four-parameter-slices .four-handles { position:relative; min-height:2.5rem; }
+    #four-parameter-slices .four-handle { touch-action:none; position:absolute; inset-inline-start:var(--level); inset-block-start:var(--lane); transform:translateX(-50%); display:grid; justify-items:center; align-content:center; gap:2px; width:28px; height:30px; padding:0; border:0; background:none; color:var(--foreground); cursor:grab; }
+    #four-parameter-slices .four-handle[data-dragging] { cursor:grabbing; }
+    #four-parameter-slices .four-triangle { width:0; height:0; border-inline:6px solid transparent; border-block-end:9px solid var(--score); pointer-events:none; }
+    #four-parameter-slices .four-panel-heading { display:flex; align-items:center; flex-wrap:wrap; gap:calc(var(--unit)*.5); min-width:0; max-width:100%; }
+    #four-parameter-slices [hidden] { display:none; }
+    #four-parameter-slices .four-centers { display:grid; gap:calc(var(--unit)*.4); }
+    #four-parameter-slices .four-center { display:flex; flex-wrap:wrap; align-items:center; gap:calc(var(--unit)*.35) calc(var(--unit)*.6); }
+    #four-parameter-slices .four-read { display:grid; gap:calc(var(--unit)*.4); min-width:0; overflow-wrap:anywhere; }
+    @container (max-width:610px) { #four-parameter-slices .four-panels { grid-template-columns:1fr; } }
+  </style>
+  <div class="four-row">
+    <div>
+      <h1>Four-parameter slices</h1>
+      <p class="text-small text-muted" id="four-dataset"></p>
+    </div>
+    <div class="four-controls">
+      <label class="form-label">Slice parameter
+        <select id="four-fixed" class="form-select"></select>
+      </label>
+      <label class="form-label">Rank filter
+        <select id="four-direction" class="form-select">
+          <option value="top">Best scores first</option><option value="bottom">Worst scores first</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  <div class="four-retention">
+    <div class="four-row">
+      <label for="four-slider">Global point count</label>
+      <output class="text-small text-muted tabular-nums" id="four-count" for="four-slider four-exact"></output>
+    </div>
+    <div class="four-range">
+      <input id="four-slider" class="form-range" type="range" min="0" max="1000" value="750">
+      <div class="four-exact"><input id="four-exact" class="form-control tabular-nums" type="number" min="1" max="160000" step="1" value="8000" aria-label="Exact global point count"></div>
+    </div>
+  </div>
+  <div class="four-row text-small text-muted tabular-nums">
+    <span><span id="four-metric"></span> <span id="four-min"></span> <i class="four-scale" aria-hidden="true"></i> <span id="four-max"></span></span>
+    <span id="four-coverage" aria-live="polite"></span>
+  </div>
+  <section class="four-overview" aria-labelledby="four-overview-name">
+    <div class="four-row">
+      <h2 id="four-overview-name">Retained configurations by level</h2>
+      <span class="text-small text-muted">Click to add a slice. Drag its triangle to change the level.</span>
+    </div>
+    <div id="four-strip" class="four-strip" role="group" aria-label="Add slices by level"></div>
+    <div id="four-handles" class="four-handles" role="group" aria-label="Slice handles. Use arrow keys to change level or Delete to remove."></div>
+    <div class="four-ticks text-small text-muted tabular-nums" aria-hidden="true"><span id="four-first"></span><span id="four-last"></span></div>
+    <span id="four-announcement" class="sr-only" aria-live="polite"></span>
+  </section>
+  <div class="four-panels" id="four-panels"></div>
+  <template id="four-panel-template">
+    <section class="four-panel">
+      <div class="four-row">
+        <div class="four-panel-heading"><h2 data-part="title"></h2><span data-part="stat" class="text-small text-muted tabular-nums"></span></div>
+        <button class="btn btn-ghost" data-part="remove" type="button">Remove</button>
+      </div>
+      <button type="button" class="four-chart" data-part="chart"><canvas aria-hidden="true"></canvas></button>
+      <div class="four-centers" data-part="centers"></div>
+    </section>
+  </template>
+  <div class="four-row" id="four-camera">
+    <span class="text-small text-muted">Drag a plot to rotate all slices. Select a point to compare.</span>
+    <div class="viz-row" role="group" aria-label="Rotate all slices">
+      <button id="four-left" class="btn" type="button" aria-label="Rotate left">←</button>
+      <button id="four-right" class="btn" type="button" aria-label="Rotate right">→</button>
+      <button id="four-up" class="btn" type="button" aria-label="Rotate up">↑</button>
+      <button id="four-down" class="btn" type="button" aria-label="Rotate down">↓</button>
+    </div>
+  </div>
+  <div class="card four-read" id="four-read" aria-live="polite">
+    <p id="four-coordinates" class="tabular-nums">No point selected</p>
+    <p id="four-comparison" class="text-small tabular-nums text-muted"></p>
+  </div>
+</div>
+<script>
+(() => {
+  const input = /*TUNING_DATA*/null;
+
+  function findSliceCenters(records, positions) {
+    const visited = new Set();
+    const centers = [];
+    for (const seed of records.keys()) {
+      if (visited.has(seed)) continue;
+      const queue = [seed];
+      const sums = [0,0,0];
+      visited.add(seed);
+      for (let head = 0; head < queue.length; head++) {
+        const indices = unpack(queue[head]);
+        for (let d = 0; d < 3; d++) {
+          sums[d] += positions[d][indices[d]];
+          for (const step of [-1,1]) {
+            indices[d] += step;
+            const neighbor = indices.join(',');
+            indices[d] -= step;
+            if (records.has(neighbor) && !visited.has(neighbor)) {
+              visited.add(neighbor);
+              queue.push(neighbor);
+            }
+          }
+        }
+      }
+      if (centers.length === 3 && queue.length < centers[2].count) continue;
+      const centroid = sums.map(sum => sum / queue.length);
+      let nearest;
+      let minDistance = Infinity;
+      for (const local of queue) {
+        const index = unpack(local);
+        const distance = index.reduce((sum, value, d) => sum + (positions[d][value] - centroid[d]) ** 2, 0);
+        if (distance < minDistance || (distance === minDistance && records.get(local).rank < records.get(nearest).rank)) {
+          minDistance = distance;
+          nearest = local;
+        }
+      }
+      centers.push({local:nearest,count:queue.length});
+      centers.sort((a,b) => b.count-a.count || records.get(a.local).rank-records.get(b.local).rank);
+      if (centers.length > 3) centers.pop();
+    }
+    return centers;
+  }
+
+  const root = document.getElementById('four-parameter-slices');
+  const field = name => root.querySelector('#four-' + name);
+  if (!input?.points.length) {
+    field('dataset').textContent = 'No scored records available.';
+    return;
+  }
+  const fmt = new Intl.NumberFormat('en-US');
+  const axes = input.axes;
+  const names = axes.map(axis => axis.name);
+  const values = axes.map(axis => axis.values);
+  const coordinates = axes.map(({values:levels,scale}) => {
+    if (levels.length === 1) return [0];
+    if (scale === 'categorical') return levels.map((_,i) => 2 * i / (levels.length - 1) - 1);
+    const points = levels.map(value => scale === 'log' ? Math.log(value) : Number(value));
+    const min = points[0], max = points.at(-1);
+    const extent = Math.max(Math.abs(min),Math.abs(max));
+    const denominator = max / extent - min / extent;
+    if (min === max) return points.map((_,i) => 2*i/(points.length-1)-1);
+    return points.map(point => denominator
+      ? 2 * (point / extent - min / extent) / denominator - 1
+      : 2 * (point - min) / (max - min) - 1);
+  });
+  const ordered = input.points.map(([x,y,z,w,value,runs]) => ({indices:[x,y,z,w],value,runs}));
+  ordered.sort((a,b) => input.objective === 'min' ? a.value-b.value : b.value-a.value);
+  const total = ordered.length;
+  const byCoordinates = new Map();
+  const byAxis = axes.map(({values:levels}) => levels.map(() => []));
+  ordered.forEach((record,rank) => {
+    record.rank = rank;
+    byCoordinates.set(record.indices.join(','),record);
+    record.indices.forEach((level,axis) => byAxis[axis][level].push(record));
+  });
+  field('dataset').textContent = fmt.format(total) + (input.sample ? ' scored configurations · Synthetic example' : ' scored configurations');
+  field('metric').textContent = input.metric;
+  field('exact').max = String(total);
+  axes.forEach(({name},i)=>field('fixed').add(new Option(name,String(i))));
+  const cube = [-1,1].flatMap(x => [-1,1].flatMap(y => [-1,1].map(z => [x,y,z])));
+  const panels = [];
+  const resize = new ResizeObserver(requestDraw);
+  let fixed = 3;
+  let nextId = 3;
+  let summary;
+  let axis = [0,1,2];
+  let bars = [];
+  let direction = 'top';
+  let retained = input.sample ? Math.min(total,Math.max(1,Math.round(total*.05))) : total;
+  let start = 0;
+  let end = retained;
+  let colorMin;
+  let colorMax;
+  let selection = null;
+  let azimuth = -.34;
+  let elevation = .46;
+  let colors;
+  let frame = 0;
+  let drag = null;
+  let handleDrag = null;
+  let skipClick = false;
+
+  function unpack(local) {
+    return local.split(',').map(Number);
+  }
+
+  function lookup(local,panel) {
+    const projected = unpack(local);
+    projected.splice(fixed,0,panel.level);
+    return byCoordinates.get(projected.join(','));
+  }
+
+  function scoreText(value,precision=5) {
+    return value === 0 ? '0' : Number(value.toPrecision(precision)).toString();
+  }
+
+  function describeLocal(local) {
+    return unpack(local).map((i,j) => names[axis[j]] + ' ' + values[axis[j]][i]).join(' · ');
+  }
+
+  const overview = field('strip');
+  const handles = field('handles');
+  function prepareBars() {
+    const count = values[fixed].length;
+    const columns = Math.min(count,100);
+    overview.style.setProperty('--columns',columns);
+    bars = Array.from({length:columns}, (_,i) => {
+      const from = Math.floor(i*count/columns);
+      const to = Math.floor((i+1)*count/columns)-1;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'four-bar cursor-interaction';
+      const fill = document.createElement('span');
+      fill.className = 'four-bar-fill';
+      button.append(fill);
+      button.onclick = event => {
+        const box = button.getBoundingClientRect();
+        const fraction = event.detail && box.width ? (event.clientX-box.left)/box.width : .5;
+        const level = Math.max(from,Math.min(to,from+Math.floor(fraction*(to-from+1))));
+        const panel = createPanel(level);
+        renderPanel(panel);
+        updateOverview();
+        updateSelection();
+        announce('Added slice ' + panel.number);
+        save();
+      };
+      button.addEventListener('keydown',event => {
+        const next = {ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:columns-1}[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        bars[Math.max(0,Math.min(columns-1,next))].button.focus();
+      });
+      return {button,from,to};
+    });
+    overview.replaceChildren(...bars.map(({button})=>button));
+  }
+
+  function announce(message) {
+    field('announcement').textContent = message;
+  }
+
+  function updateOverview() {
+    const {counts} = summary;
+    field('overview-name').textContent = names[fixed] + ' · retained configurations';
+    field('first').textContent = values[fixed][0];
+    field('last').textContent = values[fixed].length > 1 ? values[fixed].at(-1) : '';
+    const picked = new Set(panels.map(panel=>panel.level));
+    const totals = bars.map(({from,to})=>counts.subarray(from,to+1).reduce((sum,count)=>sum+count,0));
+    const peak = Math.max(1,...totals);
+    bars.forEach(({button,from,to},i)=>{
+      const text = from === to ? values[fixed][from] : values[fixed][from]+'–'+values[fixed][to];
+      const label = names[fixed]+' '+text+', '+fmt.format(totals[i])+' retained';
+      button.toggleAttribute('data-picked',[...picked].some(level=>level>=from && level<=to));
+      button.setAttribute('aria-label','Add slice, '+label);
+      button.title = label;
+      button.dataset.count = String(totals[i]);
+      button.style.setProperty('--bar-height',Math.max(3,totals[i]/peak*100)+'%');
+    });
+    layoutHandles();
+  }
+
+  function layoutHandles() {
+    const gap = 32;
+    const width = overview.getBoundingClientRect().width;
+    const lanes = [];
+    for (const panel of panels.slice().sort((a,b) => a.level-b.level || a.id-b.id)) {
+      const fraction = (panel.level+.5)/values[fixed].length;
+      const position = width*fraction;
+      let lane = lanes.findIndex(last => position-last >= gap);
+      if (lane < 0) lane = lanes.length;
+      lanes[lane] = position;
+      panel.handle.style.setProperty('--level',fraction*100 + '%');
+      panel.handle.style.setProperty('--lane',lane*30 + 'px');
+      panel.handle.setAttribute('aria-valuetext',names[fixed] + ' ' + values[fixed][panel.level]);
+      panel.handle.setAttribute('aria-valuenow',String(panel.level));
+      panel.handle.setAttribute('aria-valuemax',String(values[fixed].length-1));
+      panel.handle.title = 'Slice ' + panel.number + ': ' + names[fixed] + ' ' + values[fixed][panel.level];
+    }
+    handles.style.minHeight = panels.length ? lanes.length*30 + 'px' : '0px';
+    handles.hidden = panels.length === 0;
+    field('camera').hidden = panels.length === 0;
+    field('read').hidden = panels.length === 0;
+  }
+
+  function updateData(updateExact = true) {
+    axis = [0,1,2,3].filter(i=>i!==fixed);
+    start = direction === 'top' ? 0 : total-retained;
+    end = direction === 'top' ? retained : total;
+    colorMin = Math.min(ordered[start].value,ordered[end-1].value);
+    colorMax = Math.max(ordered[start].value,ordered[end-1].value);
+    field('min').textContent = scoreText(colorMin);
+    field('max').textContent = scoreText(colorMax);
+    const counts = new Uint32Array(values[fixed].length);
+    for (let index=start;index<end;index++) counts[ordered[index].indices[fixed]]++;
+    if (summary?.fixed !== fixed) prepareBars();
+    summary = {fixed,counts};
+    updateOverview();
+    field('coverage').textContent = counts.filter(Boolean).length+' / '+counts.length+' levels with retained points';
+    panels.forEach(renderPanel);
+    const count = fmt.format(retained)+' points · '+Number((retained/total*100).toPrecision(5))+'%';
+    field('count').textContent = count;
+    field('slider').setAttribute('aria-valuetext',count);
+    field('slider').disabled = total<2;
+    field('slider').value = total<2 ? '1000' : String(Math.round(Math.log(retained)/Math.log(total)*1000));
+    if (updateExact) field('exact').value = String(retained);
+    updateSelection();
+  }
+
+  function renderPanel(panel) {
+      const records = byAxis[fixed][panel.level];
+      panel.visible = [];
+      panel.records = new Map();
+      panel.targets = [];
+      for (const record of records) {
+        if (record.rank < start) continue;
+        if (record.rank >= end) break;
+        const key = axis.map(i=>record.indices[i]).join(',');
+        panel.records.set(key,record);
+        panel.visible.push(key);
+      }
+      panel.centers = axis.every(i=>axes[i].scale!=='categorical')
+        ? findSliceCenters(panel.records,axis.map(i=>coordinates[i])) : [];
+      panel.canvas.dataset.count = String(panel.visible.length);
+      labelPanel(panel,panel.number);
+      panel.stat.textContent = fmt.format(panel.visible.length)+' / '+fmt.format(records.length)+' scored'+
+        (panel.visible.length ? ' · Best retained '+scoreText(panel.records.get(panel.visible[0]).value) : '');
+      const parent = panel.centerList;
+      const buttons = panel.centers.map(({local,count}, i) => {
+        const row = document.createElement('div');
+        row.className = 'four-center';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn tabular-nums';
+        button.dataset.center = String(i + 1);
+        button.textContent = 'Center ' + (i + 1) + ' · ' + fmt.format(count) + ' points';
+        button.addEventListener('click',() => select(local));
+        const coordinates = document.createElement('span');
+        coordinates.className = 'text-small text-muted tabular-nums';
+        coordinates.id = 'four-center-' + panel.id + '-' + (i+1);
+        coordinates.textContent = describeLocal(local);
+        button.setAttribute('aria-describedby',coordinates.id);
+        row.append(button,coordinates);
+        return row;
+      });
+      parent.replaceChildren(...buttons);
+  }
+
+  function palette() {
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    root.append(probe);
+    function read(color) {
+      probe.style.color = color;
+      return getComputedStyle(probe).color;
+    }
+    const result = {
+      bg:read('var(--background)'), fg:read('var(--foreground)'), muted:read('var(--muted-foreground)'),
+      font:getComputedStyle(root).fontFamily,
+      fill:Array.from({length:18}, (_,i) => read('color-mix(in srgb,var(--high) ' + i*100/17 + '%,var(--low))'))
+    };
+    probe.remove();
+    return result;
+  }
+
+  function drawPanel(panel) {
+    const {canvas,ctx} = panel;
+    const {width,height} = canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    const dpr = Math.min(devicePixelRatio || 1,2);
+    if (canvas.width !== Math.round(width*dpr)) canvas.width = Math.round(width*dpr);
+    if (canvas.height !== Math.round(height*dpr)) canvas.height = Math.round(height*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,width,height);
+    const sa = Math.sin(azimuth), ca = Math.cos(azimuth);
+    const se = Math.sin(elevation), ce = Math.cos(elevation);
+    const scale = Math.min((width - 44) / 3.3,(height - 31) / 3.45);
+    const project = (x,y,z) => [
+      width/2 + (x*ca+y*sa)*scale,
+      height/2 - (z*ce - (x*sa-y*ca)*se)*scale
+    ];
+    function line(a,b) {
+      ctx.moveTo(...project(...a));
+      ctx.lineTo(...project(...b));
+    }
+    panel.project = local => project(...unpack(local).map((i,position)=>coordinates[axis[position]][i]));
+    ctx.strokeStyle = colors.muted;
+    ctx.globalAlpha = .23;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const corner of cube) for (let i = 0; i < 3; i++) {
+      if (corner[i] > 0) continue;
+      const opposite = corner.slice();
+      opposite[i] = 1;
+      line(corner,opposite);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    panel.targets = panel.visible.map(local => {
+      const [x,y] = panel.project(local);
+      const value = panel.records.get(local).value;
+      const extent = Math.max(Math.abs(colorMin),Math.abs(colorMax));
+      const fraction = colorMax > colorMin ? (value/extent-colorMin/extent)/(colorMax/extent-colorMin/extent) : 1;
+      const bin = Math.min(17,Math.floor(fraction*18));
+      return {local,x,y,bin};
+    }).sort((a,b) => a.bin-b.bin);
+    const radius = panel.visible.length > 2000 ? 1.35 : 2.1;
+    for (const {x,y,bin} of panel.targets) {
+      ctx.fillStyle = colors.fill[bin];
+      ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
+    }
+    ctx.font = '500 12px ' + colors.font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = colors.bg;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.fillStyle = colors.fg;
+    const labels = [project(0,1,-1),project(-1,0,-1),project(-1,1,0)];
+    labels.forEach(([x,y],i) => {
+      const dx = x-width/2, dy = y-height/2;
+      const distance = Math.hypot(dx,dy) || 1;
+      const lx = Math.min(width-28,Math.max(28,x+17*dx/distance));
+      const ly = Math.min(height-10,Math.max(10,y+15*dy/distance));
+      ctx.strokeText(names[axis[i]],lx,ly);
+      ctx.fillText(names[axis[i]],lx,ly);
+    });
+    panel.markerTargets = panel.centers.map(({local},i) => {
+      const [x,y] = panel.project(local);
+      const lx = x + 10, ly = y - 12;
+      ctx.beginPath();
+      ctx.moveTo(x,y);
+      ctx.lineTo(lx,ly);
+      ctx.strokeStyle = colors.fg;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(lx,ly,7,0,Math.PI*2);
+      ctx.fillStyle = colors.bg;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = colors.fg;
+      ctx.fillText(String(i+1),lx,ly);
+      return {local,x:lx,y:ly};
+    });
+    if (selection !== null) {
+      const [x,y] = panel.project(selection);
+      ctx.beginPath();
+      if (!panel.records.has(selection)) ctx.setLineDash([3,2]);
+      ctx.arc(x,y,7,0,Math.PI*2);
+      ctx.strokeStyle = colors.bg;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = colors.fg;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (!panel.visible.length) {
+      ctx.fillStyle = colors.muted;
+      ctx.strokeStyle = colors.bg;
+      ctx.lineWidth = 3;
+      ctx.strokeText('No retained points in this slice',width/2,17);
+      ctx.fillText('No retained points in this slice',width/2,17);
+    }
+  }
+
+  function requestDraw() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!colors) colors = palette();
+      panels.forEach(drawPanel);
+    });
+  }
+
+  function updateSelection() {
+    if (selection === null) {
+      field('coordinates').textContent = 'No point selected';
+      field('comparison').textContent = 'Select a point to compare the same coordinates across slices.';
+    } else {
+      field('coordinates').textContent = describeLocal(selection);
+      const measurements = panels.map(panel => {
+        const record = lookup(selection,panel);
+        const qualifier = !record ? 'No scored result' : !panel.records.has(selection) ? ' (outside filter)' : '';
+        const details = record ? scoreText(record.value) + qualifier + ' · ' + fmt.format(record.runs) +
+          (record.runs === 1 ? ' run' : ' runs') : qualifier;
+        return {record,text:'Slice ' + panel.number + ' · ' + names[fixed] + ' ' + values[fixed][panel.level] + ' · ' + details};
+      });
+      const comparison = measurements.map(m => m.text);
+      if (measurements.length === 2 && measurements.every(m=>m.record)) {
+        const delta = measurements[1].record.value - measurements[0].record.value;
+        if (Number.isFinite(delta)) comparison.push('Slice ' + panels[1].number + ' − ' + panels[0].number + ' ' +
+          (delta > 0 ? '+' : '') + scoreText(delta));
+      }
+      field('comparison').textContent = comparison.join(' / ');
+    }
+    requestDraw();
+  }
+
+  function select(local) {
+    if (local == null) return;
+    selection = local;
+    updateSelection();
+    save();
+  }
+
+  function save() {
+    const slices = panels.map(({id,level}) => ({id,level}));
+    const privateContent = {fixed,slices,nextId,direction,retained,selection,azimuth,elevation};
+    const modelContent = {fixed:names[fixed],levels:panels.map(({level}) => values[fixed][level]),direction,retained};
+    if (selection !== null) modelContent.selected = field('coordinates').textContent;
+    window.openai?.setWidgetState?.({modelContent,privateContent})?.catch(() => {});
+  }
+
+  function restore(state) {
+    if (!state) return;
+    if ([0,1,2,3].includes(state.fixed)) fixed = state.fixed;
+    const stored = Array.isArray(state.slices) ? state.slices : state.levels?.map?.((level,i) => ({id:i+1,level}));
+    if (Array.isArray(stored)) {
+      const unique = new Set();
+      const valid = stored.filter(slice => {
+        if (!slice || !Number.isSafeInteger(slice.id) || slice.id < 1 || unique.has(slice.id) ||
+            !Number.isInteger(slice.level) || slice.level < 0 || slice.level >= values[fixed].length) return false;
+        unique.add(slice.id);
+        return true;
+      });
+      const same = valid.length === panels.length &&
+        valid.every(({id,level},i) => id === panels[i].id && level === panels[i].level);
+      if (!same) {
+        while (panels.length) discardPanel(panels.at(-1));
+        valid.forEach(({id,level}) => createPanel(level,id));
+      }
+      nextId = Math.max(nextId,...valid.map(({id}) => id+1),Number.isSafeInteger(state.nextId) ? state.nextId : 1);
+    }
+    if (state.direction === 'top' || state.direction === 'bottom') direction = state.direction;
+    if (Number.isFinite(state.retained)) retained = Math.min(total,Math.max(1,Math.round(state.retained)));
+    if (state.selection === null) selection = null;
+    if (typeof state.selection === 'string' && /^\d+,\d+,\d+$/.test(state.selection) &&
+        unpack(state.selection).every((i,j)=>i<values[[0,1,2,3].filter(axis=>axis!==fixed)[j]].length)) selection = state.selection;
+    if (Number.isFinite(state.azimuth)) azimuth = state.azimuth;
+    if (Number.isFinite(state.elevation)) elevation = Math.min(1.25,Math.max(-1.15,state.elevation));
+  }
+
+  function rotate(dx,dy) {
+    azimuth += dx;
+    elevation = Math.min(1.25,Math.max(-1.15,elevation+dy));
+    requestDraw();
+  }
+
+  const initialLevels = values[fixed].length;
+  const defaultLevels = [Math.floor((initialLevels-1)*.18),Math.ceil((initialLevels-1)*.87)];
+  for (const [index,level] of [...new Set(defaultLevels)].entries()) createPanel(level,index+1);
+  restore(window.openai?.widgetState?.privateContent);
+  field('fixed').value = String(fixed);
+  field('direction').value = direction;
+  field('fixed').addEventListener('change',() => {
+    fixed = Number(field('fixed').value);
+    selection = null;
+    panels.forEach(panel=>{panel.level = Math.min(panel.level,values[fixed].length-1);});
+    updateData();
+    save();
+  });
+  field('direction').addEventListener('change',() => {
+    direction = field('direction').value;
+    updateData();
+    save();
+  });
+  field('slider').addEventListener('input',event => {
+    retained = Math.round(total ** (event.target.valueAsNumber / 1000));
+    updateData();
+  });
+  field('slider').addEventListener('change',save);
+  field('exact').addEventListener('input',event => {
+    const value = event.target.valueAsNumber;
+    if (!Number.isInteger(value) || value < 1 || value > total) return;
+    retained = value;
+    updateData(false);
+  });
+  field('exact').addEventListener('change',event => {
+    const value = event.target.valueAsNumber;
+    if (Number.isFinite(value)) retained = Math.min(total,Math.max(1,Math.round(value)));
+    updateData();
+    save();
+  });
+  const moves = {left:[-.22,0],right:[.22,0],up:[0,.18],down:[0,-.18]};
+  for (const [key,[x,y]] of Object.entries(moves)) field(key).addEventListener('click',() => {rotate(x,y);save();});
+  function labelPanel(panel, number) {
+    panel.number = number;
+    const label = 'Slice ' + number;
+    panel.numberLabel.textContent = String(number);
+    panel.title.textContent = label + ' · ' + names[fixed] + ' ' + values[fixed][panel.level];
+    panel.handle.setAttribute('aria-label','Change level of ' + label + '');
+    panel.remove.setAttribute('aria-label','Remove ' + label);
+    panel.chart.setAttribute('aria-label',label + ' plot. Use arrow keys to rotate or Enter to select a point.');
+  }
+
+  function createPanel(level,id = nextId++) {
+    const section = field('panel-template').content.firstElementChild.cloneNode(true);
+    const part = name => section.querySelector('[data-part="' + name + '"]');
+    const title = part('title');
+    title.id = 'four-panel-' + id;
+    section.setAttribute('aria-labelledby',title.id);
+    section.dataset.slice = String(id);
+    const chart = part('chart');
+    const canvas = chart.querySelector('canvas');
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'four-handle';
+    handle.dataset.slice = String(id);
+    handle.setAttribute('role','slider');
+    handle.setAttribute('aria-valuemin','0');
+    const triangle = document.createElement('span');
+    triangle.className = 'four-triangle';
+    triangle.setAttribute('aria-hidden','true');
+    const numberLabel = document.createElement('span');
+    numberLabel.className = 'text-small tabular-nums';
+    handle.append(triangle,numberLabel);
+    const remove = part('remove');
+    const panel = {id,level,section,title,chart,canvas,handle,numberLabel,remove,ctx:canvas.getContext('2d'),
+      stat:part('stat'),centerList:part('centers'),records:new Map(),visible:[],centers:[],targets:[]};
+    labelPanel(panel,panels.length+1);
+    remove.addEventListener('click',() => removePanel(panel));
+    bindHandle(panel);
+    bindChart(panel);
+    panels.push(panel);
+    field('panels').append(section);
+    handles.append(handle);
+    resize.observe(canvas);
+    return panel;
+  }
+
+  function discardPanel(panel) {
+    if (drag?.owner === panel) drag = null;
+    if (handleDrag?.panel === panel) handleDrag = null;
+    resize.unobserve(panel.canvas);
+    panel.section.remove();
+    panel.handle.remove();
+    panels.splice(panels.indexOf(panel),1);
+  }
+
+  function removePanel(panel) {
+    const index = panels.indexOf(panel);
+    const removedNumber = panel.number;
+    discardPanel(panel);
+    for (let i = index; i < panels.length; i++) labelPanel(panels[i],i+1);
+    if (!panels.length) selection = null;
+    updateOverview();
+    updateSelection();
+    (panels[index]?.handle ?? panels[index-1]?.handle ?? bars.find(({from,to})=>panel.level>=from&&panel.level<=to)?.button)?.focus({preventScroll:true});
+    announce('Removed slice ' + removedNumber);
+    save();
+  }
+
+  function changeLevel(panel,level) {
+    level = Math.max(0,Math.min(values[fixed].length-1,level));
+    if (panel.level === level) return;
+    panel.level = level;
+    renderPanel(panel);
+    updateOverview();
+    updateSelection();
+  }
+
+  function bindHandle(panel) {
+    const {handle} = panel;
+    handle.addEventListener('pointerdown',event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      handleDrag = {panel,id:event.pointerId,startX:event.clientX,startLevel:panel.level};
+      handle.setPointerCapture(event.pointerId);
+      handle.dataset.dragging = '';
+    });
+    handle.addEventListener('pointermove',event => {
+      if (handleDrag?.panel !== panel || handleDrag.id !== event.pointerId) return;
+      const step = overview.getBoundingClientRect().width / values[fixed].length;
+      if (step > 0) changeLevel(panel,handleDrag.startLevel + Math.round((event.clientX-handleDrag.startX)/step));
+    });
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+      handle.addEventListener(type,event => {
+        if (handleDrag?.panel !== panel || handleDrag.id !== event.pointerId) return;
+        handleDrag = null;
+        delete handle.dataset.dragging;
+        save();
+      });
+    }
+    handle.addEventListener('keydown',event => {
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        removePanel(panel);
+        return;
+      }
+      const level = {ArrowLeft:panel.level-1,ArrowDown:panel.level-1,ArrowRight:panel.level+1,
+        ArrowUp:panel.level+1,Home:0,End:values[fixed].length-1}[event.key];
+      if (!Number.isInteger(level)) return;
+      event.preventDefault();
+      changeLevel(panel,level);
+      save();
+    });
+  }
+
+  function bindChart(panel) {
+    panel.chart.addEventListener('keydown',event => {
+      const move = event.key.startsWith('Arrow') && moves[event.key.slice(5).toLowerCase()];
+      if (!move) return;
+      event.preventDefault();
+      rotate(...move);
+      save();
+    });
+    panel.chart.addEventListener('pointerdown',event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      skipClick = false;
+      drag = {owner:panel,id:event.pointerId,x:event.clientX,y:event.clientY,azimuth,elevation};
+    });
+    panel.chart.addEventListener('pointermove',event => {
+      if (!drag || drag.owner !== panel || drag.id !== event.pointerId) return;
+      const dx = event.clientX-drag.x, dy = event.clientY-drag.y;
+      if (!skipClick && Math.hypot(dx,dy) < 4) return;
+      if (!skipClick) {
+        skipClick = true;
+        panel.chart.setPointerCapture(event.pointerId);
+        panel.canvas.dataset.dragging = '';
+      }
+      azimuth = drag.azimuth + dx*.011;
+      elevation = Math.min(1.25,Math.max(-1.15,drag.elevation+dy*.009));
+      requestDraw();
+    });
+    for (const type of ['pointerup','pointercancel','pointerleave','lostpointercapture']) {
+      panel.chart.addEventListener(type,event => {
+        if (!drag || drag.owner !== panel || drag.id !== event.pointerId ||
+            (type === 'pointerleave' && panel.chart.hasPointerCapture(event.pointerId))) return;
+        drag = null;
+        delete panel.canvas.dataset.dragging;
+        if (skipClick) save();
+      });
+    }
+    panel.chart.addEventListener('click',event => {
+      if (event.detail === 0) {
+        select(panel.visible[(panel.visible.indexOf(selection)+1)%panel.visible.length] ?? null);
+        return;
+      }
+      if (skipClick) return;
+      const box = panel.canvas.getBoundingClientRect();
+      const px = event.clientX-box.left, py = event.clientY-box.top;
+      const marker = panel.markerTargets?.find(({x,y}) => Math.hypot(px-x,py-y) <= 8);
+      if (marker) { select(marker.local); return; }
+      let nearest = null;
+      let distance = 10 ** 2;
+      for (const {x,y,local} of panel.targets) {
+        const next = (x-px)**2 + (y-py)**2;
+        if (next < distance || (next === distance && (nearest === null || panel.records.get(local).rank < panel.records.get(nearest).rank))) {
+          distance = next;
+          nearest = local;
+        }
+      }
+      select(nearest);
+    });
+  }
+  new ResizeObserver(layoutHandles).observe(overview);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',() => {colors = null;requestDraw();});
+  window.addEventListener('openai:set_globals',event => {
+    restore(event.detail?.globals?.widgetState?.privateContent);
+    field('fixed').value = String(fixed);
+    field('direction').value = direction;
+    colors = null;
+    updateData();
+  });
+  updateData();
+})();
+</script>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Interactive Parameter Tuning"
+  short_description: "Explore and compare tuning results interactively"
+  default_prompt: "Use $interactive-parameter-tuning to explore my experiment results."
